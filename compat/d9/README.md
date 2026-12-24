@@ -114,9 +114,12 @@ QEMU 11.1.1 lab results (local, native WSL storage):
   `relocate_spaf._relocate_unit` re-encodes external branches such as the S2
   stub's `b 0x403852C8` (previously biased to `0x40B4C2C8`).
 
-Not yet real-camera validated; the SPAF menu entry, card WAV selection and
-Live Photo audio path still require camera testing.  Keep the original D9 /
-official firmware for rollback.
+Real-camera status: after removing `SAFE.FLAG`, the SPAF detection box appears
+and the A/G menu SPAF title displays correctly.  With `SAFE.FLAG` present the
+runtime gates (including the SPAF title handler) are intentionally bypassed, so
+the menu row falls back to the stock `0xFAD` string and no detection box is
+shown.  Card WAV selection and Live Photo audio still require camera testing.
+Keep the original D9 / official firmware for rollback.
 
 ## Source files
 
