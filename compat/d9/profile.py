@@ -23,9 +23,11 @@ D9_USB_DIAG_HIL_LAB_LO = 0x40ADD000
 D9_USB_DIAG_HIL_LAB_HI = 0x40AE6000
 
 # SPAF relocated bank (12 KiB, page-aligned; core at +0, arena at +0x1000).
-# 0x41324000..0x41327000 is also zero/alias-clean in D9, but QEMU showed it is
-# not executable (menu text lookup through SPAF never returns).  The executable
-# code-region gap 0x409aa000..0x409ad000 is used instead.
+# 0x409aa000..0x409ad000 is a zero gap in the executable code region and is
+# validated in QEMU with a real card seed.  (The earlier build at
+# 0x41324000..0x41327000 failed because relocate_spaf did not re-encode
+# PC-relative branches leaving the moved units; that relocation bug is fixed
+# in relocate_spaf._relocate_unit.)
 D9_SPAF_BANK_LO = 0x409AA000
 D9_SPAF_BANK_HI = 0x409AD000
 D9_SPAF_CORE_VA = D9_SPAF_BANK_LO

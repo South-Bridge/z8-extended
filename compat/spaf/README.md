@@ -71,6 +71,10 @@ content and `scan_physical_aliases_dual` hits before use.
 
 ## Dynamic compatibility
 
+- `_relocate_unit` re-encodes **every** B/BL/B.cond/ADR/ADRP against the new PC,
+  including calls/returns to stock addresses (e.g. the S2 stub's
+  `b 0x403852C8`).  Leaving external branches unchanged biases them by the
+  relocation delta and breaks menu/AF paths when SPAF is active.
 - The text handler target is decoded from the build's actual `0x4032E130` branch
   (`live_ui_menu_text`), then the SPAF miss block is chained to it; nothing is pinned
   to `0x401EE070`.

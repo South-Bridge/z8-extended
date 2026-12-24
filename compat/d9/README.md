@@ -26,11 +26,13 @@ Verified properties of `0x409aa000..0x409ad000` in the D9 `Z_8_0471.bin`:
 - no overlap with any D9 build-plan bank;
 - `scan_physical_aliases_dual` hits: 0;
 - direct-target scan finds only two words in data-like high regions
-  (`0x42df025c`, `0x43011c74`); there is no executed code reference, and the
-  QEMU menu opens with SPAF installed here.
-- `0x41324000..0x41327000` is also zero and alias-clean in D9, but QEMU showed
-  it is not executable for menu text lookup (MENU never leaves LiveView), so
-  the executable code-region bank `0x409aa000..0x409ad000` is used instead.
+  (`0x42df025c`, `0x43011c74`); QEMU with a seeded card opens the menu with
+  SPAF installed here.
+- Note: the earlier `0x41324000` build failed because `relocate_spaf` did not
+  re-encode PC-relative branches/ADR/ADRP that leave the moved units; every
+  stock-address call was biased by the relocation delta.  The fix in
+  `_relocate_unit` re-encodes all PC-relative instructions against the new PC;
+  the root cause was the relocation bug, not the bank.
 
 ## Relocated addresses used by the D9 composition
 
@@ -93,22 +95,24 @@ packaging tools.
 Local build of the D9 composition produced (with the exact input package):
 
 - output package `Z_8_0452.bin` SHA-256
-  `b794761eaae0e90db809b765ceb540b43723e0d110a83daed883c402a238fea4`
+  `a746869f83a77769601c0989cc797598b2929e6fd52bb7a0b484193f4d848352`
 - output MAIN SHA-256
-  `dd5a03ad07a46ecb7d7f9f95c9ebf0da70e62704c93b61439482eb3a0e65cda7`
-- Build ID `0xfd6862b4`; identity `04.52.d9`
+  `dc874be82e00c924bb0850a18382c4c13346221ae32a2d85d76d8ded9246755c`
+- Build ID `0xdf4bd432`; identity `04.52.d9`
 - grown EG readback byte-identical; all four non-EG package modules equal
   the D9 originals
 - physical-alias hits in `0x409aa000..0x409ad000`: 0
 - patch JSON applied to the D9 original MAIN yields the output MAIN exactly
 
 QEMU 11.1.1 lab results (local, native WSL storage):
-- stock D9, WAV-only D9, SPAF-only D9 (bank `0x409aa000`) and SPAF+WAV D9
-  (bank `0x409aa000`) all boot to LiveView with 0 panics;
-- stock D9, WAV-only D9 and SPAF+WAV D9 all reach the photo shooting menu
-  (`page 0x19`) after the MENU key;
-- the earlier `0x41324000` SPAF bank did not leave LiveView on MENU, which is
-  why it was replaced.
+- with a seeded virtual card containing the card's `FWEXT/` and
+  `CUSTOM_SOUND/` (extensions active, no SAFE.FLAG): stock D9, WAV-only D9,
+  SPAF-only D9 and SPAF+WAV D9 all boot to LiveView with 0 panics;
+- stock D9, WAV-only D9, SPAF-only D9 and SPAF+WAV D9 all reach the photo
+  shooting menu (`page 0x19`) after the MENU key;
+- earlier builds using the unfixed relocation failed here; the current
+  `relocate_spaf._relocate_unit` re-encodes external branches such as the S2
+  stub's `b 0x403852C8` (previously biased to `0x40B4C2C8`).
 
 Not yet real-camera validated; the SPAF menu entry, card WAV selection and
 Live Photo audio path still require camera testing.  Keep the original D9 /

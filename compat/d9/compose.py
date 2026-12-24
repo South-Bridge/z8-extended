@@ -11,8 +11,10 @@ Addresses used by the D9 composition (see profile.py):
     (0x40ADD000..0x40AE6000), so SPAF is relocated to the 12 KiB executable
     code-region bank 0x409AA000..0x409AD000 (core 0x409AA000, arena
     0x409AB000, chain shim 0x409ACDD0, gates
-    0x409ACE00/0x409ACE70/0x409ACF00); 0x41324000..0x41327000 is zero and
-    alias-free too, but QEMU showed it is not executable for menu text lookup;
+    0x409ACE00/0x409ACE70/0x409ACF00).  An earlier build at
+    0x41324000..0x41327000 failed because relocate_spaf did not re-encode
+    external PC-relative calls after moving the units; _relocate_unit now
+    re-encodes every B/BL/B.cond/ADR/ADRP against the new PC;
   - card-WAV appends its adapter at 0x44F6C000 and grows the EG from
     81,807,711 to 81,856,247 bytes;
   - the SPAF text hook chains to the D9 live menu-text handler (normally

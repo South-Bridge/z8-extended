@@ -164,42 +164,62 @@ def _remap_branches(buf: bytes, va: int, mappings: list[tuple[int, int, int]]) -
 
 def _relocate_unit(buf: bytes, old_va: int, new_va: int,
                    mappings: list[tuple[int, int, int]]) -> bytes:
-    """Relocate a unit: B/BL/B.cond plus ADR/ADRP immediates."""
-    out = bytearray(_remap_branches(buf, old_va, mappings))
+    """Relocate a unit: rewrite every PC-relative branch/ADR/ADRP.
+
+    Every instruction must be re-encoded against the new PC even when its
+    target is outside the moved units (a stock function call must keep the
+    same absolute target).  Only rewriting targets that lie inside the
+    relocated range leaves all external calls biased by the relocation delta.
+    """
+    out = bytearray(buf)
     for off in range(0, len(out) - 3, 4):
         pc_old = old_va + off
         pc_new = new_va + off
         word = _u32(out, off)
-        if (word & 0x9F000000) == 0x10000000:  # ADR
+        op = (word >> 26) & 0x3F
+        if op in (0x05, 0x25):
+            target = _branch_target(word, pc_old)
+            new_target = _remap_address(target, mappings)
+            struct.pack_into('<I', out, off, _encode_b(pc_new, new_target, op == 0x25))
+        elif (word & 0xFF000010) == 0x54000000:  # B.cond
+            imm = (word >> 5) & 0x7FFFF
+            if imm & 0x40000:
+                imm -= 0x80000
+            target = pc_old + imm * 4
+            new_target = _remap_address(target, mappings)
+            delta = (new_target - pc_new) >> 2
+            if not -(1 << 18) <= delta < (1 << 18):
+                raise ValueError(f'B.cond out of range at {pc_old:#x}')
+            struct.pack_into('<I', out, off,
+                             (word & ~(0x7FFFF << 5)) | ((delta & 0x7FFFF) << 5))
+        elif (word & 0x9F000000) == 0x10000000:  # ADR
             imm = (((word >> 5) & 0x7FFFF) << 2) | ((word >> 29) & 3)
             if imm & 0x200000:
                 imm -= 0x400000
             target = pc_old + imm
             new_target = _remap_address(target, mappings)
-            if new_target != target:
-                delta = new_target - pc_new
-                if not -(1 << 20) <= delta < (1 << 20):
-                    raise ValueError(f'ADR out of range at {pc_old:#x}')
-                val = delta & 0x1FFFFF
-                struct.pack_into('<I', out, off,
-                                 (word & ~((0x7FFFF << 5) | (3 << 29))) |
-                                 ((val >> 2) << 5) | ((val & 3) << 29))
+            delta = new_target - pc_new
+            if not -(1 << 20) <= delta < (1 << 20):
+                raise ValueError(f'ADR out of range at {pc_old:#x}')
+            val = delta & 0x1FFFFF
+            struct.pack_into('<I', out, off,
+                             (word & ~((0x7FFFF << 5) | (3 << 29))) |
+                             ((val >> 2) << 5) | ((val & 3) << 29))
         elif (word & 0x9F000000) == 0x90000000:  # ADRP
             imm = (((word >> 5) & 0x7FFFF) << 2) | ((word >> 29) & 3)
             if imm & 0x200000:
                 imm -= 0x400000
             target = (pc_old & ~0xFFF) + (imm << 12)
             new_target = _remap_address(target, mappings)
-            if new_target != target:
-                delta = new_target - (pc_new & ~0xFFF)
-                if delta % 0x1000:
-                    raise ValueError(f'ADRP target not page aligned at {pc_old:#x}')
-                val = delta >> 12
-                if not -(1 << 20) <= val < (1 << 20):
-                    raise ValueError(f'ADRP out of range at {pc_old:#x}')
-                struct.pack_into('<I', out, off,
-                                 (word & ~((0x7FFFF << 5) | (3 << 29))) |
-                                 ((val >> 2) << 5) | ((val & 3) << 29))
+            delta = new_target - (pc_new & ~0xFFF)
+            if delta % 0x1000:
+                raise ValueError(f'ADRP target not page aligned at {pc_old:#x}')
+            val = delta >> 12
+            if not -(1 << 20) <= val < (1 << 20):
+                raise ValueError(f'ADRP out of range at {pc_old:#x}')
+            struct.pack_into('<I', out, off,
+                             (word & ~((0x7FFFF << 5) | (3 << 29))) |
+                             ((val >> 2) << 5) | ((val & 3) << 29))
     return bytes(out)
 
 
