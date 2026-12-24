@@ -120,12 +120,12 @@ QEMU 11.1.1 lab results (local, native WSL storage):
   262,140 bytes (~1.365 s).
 
 Real-camera status: after removing `SAFE.FLAG`, the SPAF detection box appears
-and the A/G menu SPAF title displays correctly.  With `SAFE.FLAG` present the
+and the A/G menu SPAF title displays correctly; card-WAV shutter sound, including
+Live Photo, plays normally on the D9 build.  With `SAFE.FLAG` present the
 runtime gates (including the SPAF title handler) are intentionally bypassed, so
 the menu row falls back to the stock `0xFAD` string and no detection box is
-shown.  The card-WAV Live Photo fix ports the same two-part fix that was
-real-camera confirmed on the D6 04.71 build; the D9 Live audio path still needs
-camera confirmation.  Keep the original D9 / official firmware for rollback.
+shown.  Live custom audio remains limited to ~1.365 s.  Keep the original D9 /
+official firmware for rollback.
 
 ## Source files
 

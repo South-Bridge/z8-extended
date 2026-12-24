@@ -76,9 +76,9 @@ re-stamping.
 - Unicorn checks on the D9 build cover `m2_api` (normal vs Live request),
   `m2_live_buffer_gate`, and the `m2_done_hook` completion path.
 - The identical two-part Live fix was real-camera confirmed on the D6 04.71
-  release (2026-12-23); the D9 port still needs a real-camera audio check.
-  Live custom shutter sound is limited to about 1.365 s (65,535 frames);
-  normal photos play the full WAV.
+  release (2026-12-23) and on the D9 build (2026-12-24; normal and Live custom
+  WAV both play).  Live custom shutter sound is limited to about 1.365 s
+  (65,535 frames); normal photos play the full WAV.
 - `verify.py --check-package` assumes the fixed 81,807,709-byte MAIN; grown
   card-WAV packages need the compat/wav `read_grown` reader (or a future generic
   variable-EG verifier).
