@@ -19,10 +19,21 @@ class WavAdapterTests(unittest.TestCase):
 
     def test_adapter_files_present(self):
         self.assertTrue((WAV / 'relocate_wav.py').is_file())
+        self.assertTrue((WAV / 'livefix.py').is_file())
         self.assertTrue((WAV / 'README.md').is_file())
         self.assertTrue((WAV / 'NOTICE.md').is_file())
         for forbidden in ('cardwav.bin', 'adapter.bin', 'cardwav.json', 'patched-eg.bi'):
             self.assertFalse((WAV / forbidden).exists(), f'unexpected checked-in artifact: {forbidden}')
+
+    def test_live_photo_fix_contract(self):
+        src = (WAV / 'livefix.py').read_text(encoding='utf-8')
+        for needle in ('live_pending', 'live_saved_bytes', 'm2_live_wanted',
+                       'm2_done_hook', 'm2_live_buffer_gate', '262140',
+                       '0x40F9D194', '0x40E35138', '0x4019F224'):
+            self.assertIn(needle, src)
+        reloc = (WAV / 'relocate_wav.py').read_text(encoding='utf-8')
+        self.assertIn('live_fix', reloc)
+        self.assertIn('apply_main_hooks', reloc)
 
     def test_registry_and_plan(self):
         wav = self.reg['compat_adapters']['wav']
@@ -43,7 +54,10 @@ class WavAdapterTests(unittest.TestCase):
     def test_requires_external_checkout(self):
         src = (WAV / 'relocate_wav.py').read_text(encoding='utf-8')
         self.assertIn('--with-wav', (ROOT / 'build.py').read_text(encoding='utf-8'))
-        self.assertNotIn('z8cardwav', src.replace('from z8cardwav', ''))
+        self.assertFalse((WAV / 'z8cardwav').exists())
+        self.assertFalse((ROOT / 'z8cardwav').exists())
+        self.assertNotIn('z8cardwav/', src)
+        self.assertNotIn('z8cardwav/firmware', src)
 
 
 if __name__ == '__main__':

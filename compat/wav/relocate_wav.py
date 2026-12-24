@@ -55,16 +55,15 @@ def _encode_b(pc: int, target: int, link: bool = False) -> int:
     return (0x94000000 if link else 0x14000000) | ((delta >> 2) & 0x03FFFFFF)
 
 
-def apply_wav(main: bytes | bytearray, stock_eg: bytes, repo: Path, llvm_bin: str) -> tuple[bytes, dict]:
+def apply_wav(main: bytes | bytearray, stock_eg: bytes, repo: Path, llvm_bin: str,
+              live_fix: bool = True) -> tuple[bytes, dict]:
     """Run the external card-WAV builder on ``main`` and re-chain menu text.
 
+    ``live_fix`` overlays the z8x Live Photo audio-source fix on a temporary
+    copy of the external checkout (the checkout itself is never modified).
     Returns (grown_eg_with_crc, report).  ``main`` must be the current
     z8-extended MAIN (with its 0x4032E130 text hook installed).
     """
-    if str(repo) not in sys.path:
-        sys.path.insert(0, str(repo))
-    from z8cardwav import stack  # type: ignore  # external checkout
-
     stock_main = stock_eg[:-2]
     live_handler = _branch_target(_u32(main, TEXT_HEAD_VA - BASE), TEXT_HEAD_VA)
     if live_handler is None:
@@ -76,7 +75,21 @@ def apply_wav(main: bytes | bytearray, stock_eg: bytes, repo: Path, llvm_bin: st
     base_eg = bytes(base) + binascii.crc_hqx(bytes(base), 0).to_bytes(2, 'big')
 
     work = Path(tempfile.mkdtemp(prefix='z8x-wav-'))
+    build_repo = repo
     try:
+        if live_fix:
+            from . import livefix
+            build_repo = work / 'cardwav-src'
+            shutil.copytree(repo, build_repo,
+                            ignore=shutil.ignore_patterns('.git', '__pycache__', '*.pyc'))
+            livefix.patch_source(build_repo)
+        for name in list(sys.modules):
+            if name == 'z8cardwav' or name.startswith('z8cardwav.'):
+                del sys.modules[name]
+        if str(build_repo) in sys.path:
+            sys.path.remove(str(build_repo))
+        sys.path.insert(0, str(build_repo))
+        from z8cardwav import stack  # type: ignore  # external checkout
         keep = work / 'build'
         eg_out, report = stack.stack(stock_eg, base_eg, llvm=llvm_bin, keep=str(keep))
         # find the non-WAV label replay branch (after the disabled label word)
@@ -104,15 +117,20 @@ def apply_wav(main: bytes | bytearray, stock_eg: bytes, repo: Path, llvm_bin: st
         if bytes(eg[-2 - 13:-2]) != expected_tail:
             raise SystemExit('card-WAV identity tail mismatch')
         report = dict(report or {})
+        if live_fix:
+            report.update(livefix.apply_main_hooks(eg, symbols))
         report.update({
             'z8x_text_head_restored': True,
             'z8x_text_chain_target': hex(live_handler),
             'z8x_chain_branch_va': hex(patched),
             'eg_before_bytes': len(main) + 2,
             'eg_after_bytes': len(eg),
+            'live_fix_enabled': bool(live_fix),
         })
         return bytes(eg), report
     finally:
+        if str(build_repo) != str(repo) and str(build_repo) in sys.path:
+            sys.path.remove(str(build_repo))
         shutil.rmtree(work, ignore_errors=True)
 
 

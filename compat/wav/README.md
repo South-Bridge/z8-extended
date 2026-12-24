@@ -13,6 +13,12 @@
 - z8x text chain compatibility: the card-WAV non-WAV label replay branch is
   retargeted to the build's current menu-text handler (`live_ui_menu_text`, or the
   SPAF text gate when `--with-spaf` is also enabled).
+- z8x Live Photo custom-WAV fix (ports the same two-part fix validated on the
+  D6 04.71 build): while `live_photo` wants a Live Photo shutter, the stock
+  `0x40F9D194` callback is retained so Live Photo takes over, and the
+  `live_shutter_buffer` call site (`0x40E35138`) is gated to use card-WAV's PCM
+  only for that pending Live ticket. Live custom sound is capped at 65,535
+  four-byte frames (~1.365 s); normal photos still play the full WAV.
 
 ## Origin
 
@@ -41,10 +47,18 @@ re-stamping.
 
 ## How it works
 
-- The upstream card-WAV builder appends its ~19 KB adapter at `0x44F6C000` and
-  grows the EG module from 81,807,711 B to 81,856,247 B. `compat/wav` temporarily
-  restores the stock `0x4032E130` instruction for the upstream preimage check,
-  then repoints the non-WAV label branch to the build's text handler.
+- The upstream card-WAV builder appends its adapter at `0x44F6C000` and grows
+  the EG module. `compat/wav` temporarily restores the stock `0x4032E130`
+  instruction for the upstream preimage check, then repoints the non-WAV label
+  branch to the build's text handler. With the Live Photo fix the grown EG is
+  81,856,847 B; without the fix it was 81,856,247 B.
+- The Live Photo overlay (`livefix.py`) is applied to a temporary copy of the
+  external checkout; the checkout itself is never modified. It adds the
+  `m2_done_hook` / `m2_live_buffer_gate` code to `adapter.c`, updates the
+  temporary `source-provenance.json` hash, and after the upstream build patches
+  `0x40F9D194` and `0x40E35138` in the MAIN (verifying their stock preimages).
+  The stock Live Photo path is replayed unchanged through `m2_done_original`
+  when no card-WAV Live ticket is pending.
 - The grown EG is packed with a variable-length packer (`pack_grown`) that keeps
   the other four package modules byte-identical.
 - The bootguard build id is recomputed over the grown MAIN.
@@ -54,13 +68,17 @@ re-stamping.
 ## Validation status / limitations
 
 - Built and package-readback tested locally with full-profile builds (WAV only and
-  WAV + SPAF): EG grows to 81,856,247 B and all other package modules remain
-  unchanged.
-- Not validated on a real Z8 or with QEMU audio-path tests. The upstream project
-  itself has offline validation only.
-- Live Photo custom shutter sound may be limited to about 1.3 s on D6/K5 builds;
-  normal photos are not limited. This adapter reuses the upstream source; verify
-  the actual limit on hardware.
+  WAV + SPAF): with the Live Photo fix the EG grows to 81,856,847 B and all other
+  package modules remain unchanged.
+- QEMU 11.1.1 with a virtual card seeded from real `FWEXT/` + `CUSTOM_SOUND/`
+  boots to LiveView and reaches the photo shooting menu; QEMU does not model
+  the audio itself.
+- Unicorn checks on the D9 build cover `m2_api` (normal vs Live request),
+  `m2_live_buffer_gate`, and the `m2_done_hook` completion path.
+- The identical two-part Live fix was real-camera confirmed on the D6 04.71
+  release (2026-12-23); the D9 port still needs a real-camera audio check.
+  Live custom shutter sound is limited to about 1.365 s (65,535 frames);
+  normal photos play the full WAV.
 - `verify.py --check-package` assumes the fixed 81,807,709-byte MAIN; grown
   card-WAV packages need the compat/wav `read_grown` reader (or a future generic
   variable-EG verifier).

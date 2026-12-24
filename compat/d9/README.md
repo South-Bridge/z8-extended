@@ -95,10 +95,10 @@ packaging tools.
 Local build of the D9 composition produced (with the exact input package):
 
 - output package `Z_8_0452.bin` SHA-256
-  `a746869f83a77769601c0989cc797598b2929e6fd52bb7a0b484193f4d848352`
+  `a509242413a5ee48cc594595743b031d9a12fa64b996c75fba01f888968fa53c`
 - output MAIN SHA-256
-  `dc874be82e00c924bb0850a18382c4c13346221ae32a2d85d76d8ded9246755c`
-- Build ID `0xdf4bd432`; identity `04.52.d9`
+  `d4d229840fc342e773efbb302c0f16e47bbf2a13229de7dec50b41bace3aaead`
+- Build ID `0x01634b1a`; identity `04.52.d9`
 - grown EG readback byte-identical; all four non-EG package modules equal
   the D9 originals
 - physical-alias hits in `0x409aa000..0x409ad000`: 0
@@ -113,13 +113,19 @@ QEMU 11.1.1 lab results (local, native WSL storage):
 - earlier builds using the unfixed relocation failed here; the current
   `relocate_spaf._relocate_unit` re-encodes external branches such as the S2
   stub's `b 0x403852C8` (previously biased to `0x40B4C2C8`).
+- card-WAV Live Photo fix is included: hooks are installed at `0x40F9D194`
+  (stock DONE callback → `m2_done_hook`) and `0x40E35138` (stock buffer call
+  site → `m2_live_buffer_gate`).  Unicorn checks cover normal vs Live requests,
+  the audio-source gate and the completion callback; Live audio is capped at
+  262,140 bytes (~1.365 s).
 
 Real-camera status: after removing `SAFE.FLAG`, the SPAF detection box appears
 and the A/G menu SPAF title displays correctly.  With `SAFE.FLAG` present the
 runtime gates (including the SPAF title handler) are intentionally bypassed, so
 the menu row falls back to the stock `0xFAD` string and no detection box is
-shown.  Card WAV selection and Live Photo audio still require camera testing.
-Keep the original D9 / official firmware for rollback.
+shown.  The card-WAV Live Photo fix ports the same two-part fix that was
+real-camera confirmed on the D6 04.71 build; the D9 Live audio path still needs
+camera confirmation.  Keep the original D9 / official firmware for rollback.
 
 ## Source files
 
@@ -127,5 +133,6 @@ Keep the original D9 / official firmware for rollback.
 - `compose.py`: CLI and composition logic
 - `../spaf/relocate_spaf.py`: SPAF adapter with explicit `bank_lo`/`bank_hi`
 - `../wav/relocate_wav.py`: card-WAV adapter and grown-EG packer
+- `../wav/livefix.py`: z8x Live Photo custom-WAV source overlay
 
 License: GPL-3.0-only.  See [NOTICE.md](NOTICE.md).
