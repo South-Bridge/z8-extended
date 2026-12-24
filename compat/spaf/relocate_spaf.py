@@ -13,6 +13,11 @@ the old units, moves the AF title message id off 3137 to 0xFAD, dynamically
 chains the currently-installed menu text handler, and relocates the NFP v0.5.2
 opengate Q3 hook when it is present.
 
+``apply_spaf`` accepts an explicit ``bank_lo``/``bank_hi`` pair for packages
+whose default bank is occupied (for example D9 Unified Diag, where usb-diag
+``hil_lab`` owns 0x40ADD000..0x40AE6000; the D9 composition uses the free,
+alias-clean executable code-region bank 0x409AA000..0x409AD000).
+
 The adapter is applied after the normal z8-extended build has produced its
 final MAIN and before the final identity/build-id stamp, so the caller must
 re-stamp the identity afterwards.
@@ -281,44 +286,50 @@ def _patch_safe_branches(code: list[int], idx_cbnz: int, idx_bne: int, bypass_id
     code[idx_bne] = 0x54000001 | (((bypass_off - idx_bne * 4) >> 2) << 5)
 
 
-def _text_gate(spaf_entry: int, live_handler: int) -> bytes:
-    code, idx_cbnz, idx_bne = _safe_test(GATE_TEXT)
+def _text_gate(spaf_entry: int, live_handler: int, gate_va: int | None = None) -> bytes:
+    gate_va = GATE_TEXT if gate_va is None else gate_va
+    code, idx_cbnz, idx_bne = _safe_test(gate_va)
     branch_idx = len(code)
     code.append(0x14000000)                 # b spaf_entry
     bypass_idx = len(code)
     code.append(0x14000000)                 # b live_handler
     _patch_safe_branches(code, idx_cbnz, idx_bne, bypass_idx)
-    code[branch_idx] = _encode_b(GATE_TEXT + branch_idx * 4, spaf_entry)
-    code[bypass_idx] = _encode_b(GATE_TEXT + bypass_idx * 4, live_handler)
+    code[branch_idx] = _encode_b(gate_va + branch_idx * 4, spaf_entry)
+    code[bypass_idx] = _encode_b(gate_va + bypass_idx * 4, live_handler)
     return b''.join(struct.pack('<I', w) for w in code)
 
 
-def _s1_gate() -> bytes:
-    code, idx_cbnz, idx_bne = _safe_test(GATE_S1)
+def _s1_gate(gate_va: int | None = None, arena_va: int | None = None) -> bytes:
+    gate_va = GATE_S1 if gate_va is None else gate_va
+    arena_va = ARENA_VA if arena_va is None else arena_va
+    code, idx_cbnz, idx_bne = _safe_test(gate_va)
     branch_idx = len(code)
-    code.append(0x14000000)                 # b ARENA_VA
+    code.append(0x14000000)                 # b arena
     bypass_idx = len(code)
     code.append(0x14000000)                 # b S1_ORIGINAL_VA (tail-call preserves x30)
     _patch_safe_branches(code, idx_cbnz, idx_bne, bypass_idx)
-    code[branch_idx] = _encode_b(GATE_S1 + branch_idx * 4, ARENA_VA)
-    code[bypass_idx] = _encode_b(GATE_S1 + bypass_idx * 4, S1_ORIGINAL_VA)
+    code[branch_idx] = _encode_b(gate_va + branch_idx * 4, arena_va)
+    code[bypass_idx] = _encode_b(gate_va + bypass_idx * 4, S1_ORIGINAL_VA)
     return b''.join(struct.pack('<I', w) for w in code)
 
 
-def _s2_gate() -> bytes:
-    code, idx_cbnz, idx_bne = _safe_test(GATE_S2)
+def _s2_gate(gate_va: int | None = None, arena_va: int | None = None) -> bytes:
+    gate_va = GATE_S2 if gate_va is None else gate_va
+    arena_va = ARENA_VA if arena_va is None else arena_va
+    code, idx_cbnz, idx_bne = _safe_test(gate_va)
     branch_idx = len(code)
-    code.append(0x14000000)                 # b ARENA_VA + 0x1D50
+    code.append(0x14000000)                 # b arena + 0x1D50
     bypass_idx = len(code)
     code.append(S2_ORIGINAL_CMP)
     code.append(0x14000000)                 # b S2_CONTINUE_VA
     _patch_safe_branches(code, idx_cbnz, idx_bne, bypass_idx)
-    code[branch_idx] = _encode_b(GATE_S2 + branch_idx * 4, ARENA_VA + 0x1D50)
-    code[bypass_idx + 1] = _encode_b(GATE_S2 + (bypass_idx + 1) * 4, S2_CONTINUE_VA)
+    code[branch_idx] = _encode_b(gate_va + branch_idx * 4, arena_va + 0x1D50)
+    code[bypass_idx + 1] = _encode_b(gate_va + (bypass_idx + 1) * 4, S2_CONTINUE_VA)
     return b''.join(struct.pack('<I', w) for w in code)
 
 
-def _chain_shim(live_handler: int) -> bytes:
+def _chain_shim(live_handler: int, shim_va: int | None = None) -> bytes:
+    shim_va = CHAIN_SHIM if shim_va is None else shim_va
     code: list[int] = [
         0x2A1503E0 | (21 << 16),            # mov w0, w21
         0x2A1603E1 | (22 << 16),            # mov w1, w22
@@ -328,22 +339,40 @@ def _chain_shim(live_handler: int) -> bytes:
         _ldp_x(22, 21, 0x10),               # ldp x22,x21,[sp,#0x10]
         _ldp_x(29, 30, 0x30, writeback=True),  # ldp x29,x30,[sp],#0x30
     ]
-    code.append(_encode_b(CHAIN_SHIM + len(code) * 4, live_handler))
+    code.append(_encode_b(shim_va + len(code) * 4, live_handler))
     return b''.join(struct.pack('<I', w) for w in code)
 
 
-def apply_spaf(img: bytearray, stock_main: bytes, repo: Path) -> dict:
-    """Apply the single-point AF layer to ``img`` (final z8-extended MAIN)."""
-    if len(img) != MAIN_BYTES or len(stock_main) != MAIN_BYTES:
+def apply_spaf(img: bytearray, stock_main: bytes, repo: Path, *,
+               bank_lo: int = BANK_LO, bank_hi: int = BANK_HI) -> dict:
+    """Apply the single-point AF layer to ``img`` (final z8-extended MAIN).
+
+    ``bank_lo``/``bank_hi`` select the 12 KiB code bank.  The default is the
+    registered spaf_core bank; an explicit pair is allowed for layouts where
+    that bank is occupied (D9 usb-diag hil_lab uses 0x40ADD000..0x40AE6000).
+    """
+    if len(img) < MAIN_BYTES or len(stock_main) != MAIN_BYTES:
         raise SystemExit('unexpected MAIN length')
+    if bank_lo & 0xFFF or bank_lo + 0x1000 & 0xFFF:
+        raise SystemExit('spaf bank must be 4 KiB aligned (core and arena are ADRP targets)')
+    if bank_hi - bank_lo < 0x3000:
+        raise SystemExit('spaf bank must be at least 12 KiB')
     spans, patches, core, arena = _load_data(repo)
 
-    if any(img[BANK_LO - BASE:BANK_HI - BASE]):
+    core_va = bank_lo
+    arena_va = bank_lo + 0x1000
+    arena_end = arena_va + len(arena)
+    chain_shim = bank_hi - 0x230
+    gate_text = bank_hi - 0x200
+    gate_s1 = bank_hi - 0x190
+    gate_s2 = bank_hi - 0x100
+
+    if any(img[bank_lo - BASE:bank_hi - BASE]):
         raise SystemExit('spaf bank is not zero before applying the overlay')
 
     mappings = [
-        (CORE_OLD_VA, CORE_OLD_VA + len(core), CORE_VA),
-        (ARENA_OLD_VA, ARENA_OLD_VA + len(arena), ARENA_VA),
+        (CORE_OLD_VA, CORE_OLD_VA + len(core), core_va),
+        (ARENA_OLD_VA, ARENA_OLD_VA + len(arena), arena_va),
     ]
 
     # Dynamic menu-text chain target (z8-extended already hooked 0x4032E130).
@@ -411,49 +440,55 @@ def apply_spaf(img: bytearray, stock_main: bytes, repo: Path) -> dict:
         _relocate_q3(image, q3)
 
     # Core/arena relocation with dynamic title-id migration.
-    core_new = _relocate_unit(core, CORE_OLD_VA, CORE_VA, mappings)
-    arena_new = _relocate_unit(arena, ARENA_OLD_VA, ARENA_VA, mappings)
+    core_new = _relocate_unit(core, CORE_OLD_VA, core_va, mappings)
+    arena_new = _relocate_unit(arena, ARENA_OLD_VA, arena_va, mappings)
     core_new, hits = _migrate_title_id(core_new)
     title_hits += hits
     arena_new, hits = _migrate_title_id(arena_new)
     title_hits += hits
-    if any(image[CORE_VA - BASE:CORE_VA - BASE + len(core_new)]):
+    if any(image[core_va - BASE:core_va - BASE + len(core_new)]):
         raise SystemExit('core target region is not zero')
-    if any(image[ARENA_VA - BASE:ARENA_VA - BASE + len(arena_new)]):
+    if any(image[arena_va - BASE:arena_va - BASE + len(arena_new)]):
         raise SystemExit('arena target region is not zero')
-    image[CORE_VA - BASE:CORE_VA - BASE + len(core_new)] = core_new
-    image[ARENA_VA - BASE:ARENA_VA - BASE + len(arena_new)] = arena_new
+    image[core_va - BASE:core_va - BASE + len(core_new)] = core_new
+    image[arena_va - BASE:arena_va - BASE + len(arena_new)] = arena_new
 
     tail = [
-        (CHAIN_SHIM, _chain_shim(live_handler)),
-        (GATE_TEXT, _text_gate(CORE_VA + SPAF_TEXT_OFF, live_handler)),
-        (GATE_S1, _s1_gate()),
-        (GATE_S2, _s2_gate()),
+        (chain_shim, _chain_shim(live_handler, chain_shim)),
+        (gate_text, _text_gate(core_va + SPAF_TEXT_OFF, live_handler, gate_text)),
+        (gate_s1, _s1_gate(gate_s1, arena_va)),
+        (gate_s2, _s2_gate(gate_s2, arena_va)),
     ]
     for va, blob in tail:
-        if va < ARENA_END or va + len(blob) > BANK_HI:
+        if va < arena_end or va + len(blob) > bank_hi:
             raise SystemExit(f'tail region {va:#x} overlaps arena or bank end')
         if any(image[va - BASE:va - BASE + len(blob)]):
             raise SystemExit(f'tail region {va:#x} is not zero')
         image[va - BASE:va - BASE + len(blob)] = blob
 
     # Patch miss block -> shim, text head -> gate, S1/S2 -> gates.
-    struct.pack_into('<I', image, CORE_VA - BASE + SPAF_TEXT_MISS_OFF,
-                     _encode_b(CORE_VA + SPAF_TEXT_MISS_OFF, CHAIN_SHIM))
+    struct.pack_into('<I', image, core_va - BASE + SPAF_TEXT_MISS_OFF,
+                     _encode_b(core_va + SPAF_TEXT_MISS_OFF, chain_shim))
     struct.pack_into('<I', image, TEXT_HOOK_VA - BASE,
-                     _encode_b(TEXT_HOOK_VA, GATE_TEXT))
+                     _encode_b(TEXT_HOOK_VA, gate_text))
     struct.pack_into('<I', image, S1_SITE_VA - BASE,
-                     _encode_b(S1_SITE_VA, GATE_S1, link=True))
+                     _encode_b(S1_SITE_VA, gate_s1, link=True))
     struct.pack_into('<I', image, S2_SITE_VA - BASE,
-                     _encode_b(S2_SITE_VA, GATE_S2))
+                     _encode_b(S2_SITE_VA, gate_s2))
 
     img[:] = image
     return {
         'spans_applied': applied_spans,
         'patches_applied': applied_patches,
         'title_id_touchpoints': title_hits,
-        'core_va': hex(CORE_VA),
-        'arena_va': hex(ARENA_VA),
+        'bank_lo': hex(bank_lo),
+        'bank_hi': hex(bank_hi),
+        'core_va': hex(core_va),
+        'arena_va': hex(arena_va),
+        'chain_shim': hex(chain_shim),
+        'gate_text': hex(gate_text),
+        'gate_s1': hex(gate_s1),
+        'gate_s2': hex(gate_s2),
         'live_ui_menu_text': hex(live_handler),
         'nfp_q3': q3,
         'safe_bypass_gated': ['menu-text', 'producer-S1', 'dualbox-S2'],
